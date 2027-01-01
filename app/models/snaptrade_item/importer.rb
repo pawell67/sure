@@ -21,6 +21,8 @@ class SnaptradeItem::Importer
     @sync = sync
   end
 
+  # Returns the IDs of the Sure accounts it skipped. Their cash may be newer than
+  # their holdings, so the rest of the sync must leave them out.
   def import
     Rails.logger.info "SnaptradeItem::Importer - Starting import for item #{snaptrade_item.id}"
 
@@ -31,14 +33,19 @@ class SnaptradeItem::Importer
     linked_accounts = SnaptradeAccount
       .where(snaptrade_item_id: snaptrade_item.id)
       .joins(:account_provider)
+      .includes(:linked_account)
 
     Rails.logger.info "SnaptradeItem::Importer - Found #{linked_accounts.count} linked accounts to process"
 
+    skipped_account_ids = []
     linked_accounts.each do |snaptrade_account|
       # Not processed later either (SnaptradeItem#process_accounts), so what
       # SnapTrade no longer has of it is not an error worth showing.
       account = snaptrade_account.current_account
-      next if account&.disabled? || account&.pending_deletion?
+      if account&.disabled? || account&.pending_deletion?
+        skipped_account_ids << account.id
+        next
+      end
 
       import_account_data(snaptrade_account)
     end
@@ -49,6 +56,8 @@ class SnaptradeItem::Importer
     snaptrade_item.upsert_snaptrade_snapshot!(stats)
     # A Personal key hit its rate limit: fail this sync, the next one resumes.
     raise snaptrade_provider.rate_limit_error if snaptrade_provider.rate_limit_error
+
+    skipped_account_ids
   rescue Provider::Snaptrade::AuthenticationError => e
     snaptrade_item.update!(status: :requires_update)
     raise

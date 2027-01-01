@@ -3,6 +3,8 @@ require "test_helper"
 class SnaptradeItem::SyncerTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
+  LISTED_ACCOUNT_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7".freeze
+
   setup do
     @item = snaptrade_items(:configured_item)
     @linked = snaptrade_accounts(:fidelity_401k)
@@ -55,6 +57,33 @@ class SnaptradeItem::SyncerTest < ActiveSupport::TestCase
 
       assert_equal 0, sync.reload.sync_stats["total_errors"], status
     end
+  end
+
+  test "an account skipped by the import stays out of the rest of the sync when enabled meanwhile" do
+    account = @linked.reload.current_account
+    account.update_columns(status: "disabled", balance: 100)
+    @linked.update!(snaptrade_account_id: LISTED_ACCOUNT_ID, raw_holdings_payload: [ { "symbol" => { "symbol" => "AAPL" }, "units" => 1, "price" => 100 } ])
+    other = snaptrade_accounts(:vanguard_ira)
+    link other
+
+    @provider.stubs(:list_accounts).returns([ { "id" => LISTED_ACCOUNT_ID, "name" => @linked.name } ])
+    @provider.stubs(:get_balances).returns([ { "currency" => { "code" => "USD" }, "cash" => 100 } ])
+    @provider.expects(:get_positions).with { |account_id:, **| account_id == other.snaptrade_account_id }.returns([])
+    # Runs once every account has had its turn.
+    SnaptradeItem.any_instance.stubs(:upsert_snaptrade_snapshot!).with { account.reload.enable! }
+
+    SnaptradeItem::Syncer.new(@item).perform_sync(@sync)
+
+    assert_equal 100, @linked.reload.cash_balance
+    assert_predicate account.reload, :active?
+    assert_equal 100, account.balance
+    assert_equal [ other.current_account ], @sync.children.map(&:syncable)
+  end
+
+  test "the import loads the linked accounts in one query" do
+    link snaptrade_accounts(:vanguard_ira)
+
+    assert_queries_match(/FROM "accounts"/, count: 1) { @item.import_latest_snaptrade_data }
   end
 
   test "a sync that read everything has no errors, whatever the one before it had" do

@@ -50,7 +50,7 @@ class SnaptradeItem < ApplicationRecord
     raise
   end
 
-  def process_accounts
+  def process_accounts(except_account_ids: [])
     return [] if snaptrade_accounts.empty?
 
     results = []
@@ -58,7 +58,7 @@ class SnaptradeItem < ApplicationRecord
     linked_snaptrade_accounts.includes(account_provider: :account).each do |snaptrade_account|
       account = snaptrade_account.current_account
       next unless account
-      next if account.pending_deletion? || account.disabled?
+      next if account.pending_deletion? || account.disabled? || except_account_ids.include?(account.id)
 
       begin
         result = SnaptradeAccount::Processor.new(snaptrade_account).process
@@ -72,8 +72,8 @@ class SnaptradeItem < ApplicationRecord
     results
   end
 
-  def schedule_account_syncs(parent_sync: nil, window_start_date: nil, window_end_date: nil)
-    linked_accounts = accounts.reject { |a| a.pending_deletion? || a.disabled? }
+  def schedule_account_syncs(except_account_ids: [], parent_sync: nil, window_start_date: nil, window_end_date: nil)
+    linked_accounts = accounts.reject { |a| a.pending_deletion? || a.disabled? || except_account_ids.include?(a.id) }
     return [] if linked_accounts.empty?
 
     results = []

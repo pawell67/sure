@@ -17,7 +17,7 @@ class SnaptradeItem::Syncer
 
     # Phase 1: Import data from SnapTrade API
     sync.update!(status_text: "Importing accounts from SnapTrade...") if sync.respond_to?(:status_text)
-    snaptrade_item.import_latest_snaptrade_data(sync: sync)
+    skipped_account_ids = snaptrade_item.import_latest_snaptrade_data(sync: sync)
 
     # Phase 2: Collect setup statistics
     finalize_setup_counts(sync)
@@ -27,11 +27,12 @@ class SnaptradeItem::Syncer
     linked_snaptrade_accounts = snaptrade_item.linked_snaptrade_accounts.includes(account_provider: :account)
     if linked_snaptrade_accounts.any?
       sync.update!(status_text: "Processing holdings and activities...") if sync.respond_to?(:status_text)
-      snaptrade_item.process_accounts
+      snaptrade_item.process_accounts(except_account_ids: skipped_account_ids)
 
       # Phase 4: Schedule balance calculations
       sync.update!(status_text: "Calculating balances...") if sync.respond_to?(:status_text)
       snaptrade_item.schedule_account_syncs(
+        except_account_ids: skipped_account_ids,
         parent_sync: sync,
         window_start_date: sync.window_start_date,
         window_end_date: sync.window_end_date
